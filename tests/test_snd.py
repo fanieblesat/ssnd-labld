@@ -155,3 +155,50 @@ def test_bundle_lp_designs_are_relaxations():
     assert proved.all() and np.all(lp <= milp + 1e-6 * np.maximum(1, np.abs(milp)))
     assert ys.shape == (3, len(inst.service_ids)) and ys.min() >= -1e-9 and ys.max() <= 1 + 1e-9
     be.close()
+
+
+@pytest.mark.skipif(not _gurobi_ok(), reason="Gurobi not available")
+def test_train_one_backend_at_a_time(tmp_path, monkeypatch):
+    """Policy training: skips cases without headroom, keeps at most one backend alive, saves a policy."""
+    import csv
+    import pickle
+    import sys
+    import snd_learning
+    from ssnd_labld import grb_backend
+
+    paths, rows = [], []
+    for k, (seed, head) in enumerate([(0, 50.0), (1, 0.0)]):
+        inst = _small_snd(N=8, seed=seed)
+        inst.name = f"small_snd_{k}"
+        p = tmp_path / f"snd_{k}.txt"
+        write_snd(inst, str(p))
+        name = read_snd(str(p)).meta.get("label")
+        de = grb_backend.solve_de_gurobi(inst, mip_gap=0.0)
+        be = grb_backend.GurobiBackend(inst, stratified_bundles(inst, 2, seed=0), parallel=2, bundle_gap=0.0)
+        L0 = float(be.solve_bundles(np.zeros((2, len(inst.service_ids))))[0].sum())
+        be.close()
+        rows.append(dict(instance=name, method="ld_b20", lb0=L0, lb=L0 + head))
+        paths.append(str(p))
+    csvp = tmp_path / "long.csv"
+    with open(csvp, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+
+    alive, peak = [0], [0]
+    orig_init, orig_close = grb_backend.GurobiBackend.__init__, grb_backend.GurobiBackend.close
+
+    def init(self, *a, **k):
+        orig_init(self, *a, **k); alive[0] += 1; peak[0] = max(peak[0], alive[0])
+
+    def close(self):
+        orig_close(self); alive[0] -= 1
+
+    monkeypatch.setattr(grb_backend.GurobiBackend, "__init__", init)
+    monkeypatch.setattr(grb_backend.GurobiBackend, "close", close)
+    out = tmp_path / "pol.pkl"
+    monkeypatch.setattr(sys, "argv", ["snd_learning.py", "train", "--instances", *paths, "--long-csv", str(csvp),
+                                      "--long-method", "ld_b20", "--bundle-size", "4", "--parallel", "2",
+                                      "--bundle-time-limit", "10", "--max-evals", "4", "--out", str(out)])
+    snd_learning.main()
+    assert peak[0] == 1 and alive[0] == 0
+    meta = pickle.load(open(out, "rb"))["meta"]["info"]
+    assert meta["train_cases"] == 1 and meta["train_instances"] == ["small_snd_0"]

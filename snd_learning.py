@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import json
 import os
 import time
@@ -118,18 +119,46 @@ def cmd_bundling(a):
 
 
 # ------------------------------------------------------------------------------------------ train
+class _OneBackend:
+    """Keeps at most one Gurobi backend alive (memory: one instance's bundle MILPs at a time).
+    Backends for the policy search hold only the bundle MILPs (no recourse LPs); switching case
+    disposes the previous one."""
+
+    def __init__(self, a):
+        self.a, self.name, self.be = a, None, None
+
+    def get(self, case):
+        if self.name != case["name"]:
+            self.close()
+            self.be = GurobiBackend(case["inst"], case["bundles"], parallel=self.a.parallel,
+                                    bundle_time_limit=self.a.bundle_time_limit, bundle_gap=1e-4,
+                                    build_recourse=False, verbose=False)
+            self.name = case["name"]
+        return self.be
+
+    def close(self):
+        if self.be is not None:
+            self.be.close()
+            self.be, self.name = None, None
+            gc.collect()
+
+
 def cmd_train(a):
     long = {}
     with open(a.long_csv) as f:
         for r in csv.DictReader(f):
             if r["method"] == a.long_method:
                 long[r["instance"]] = (float(r["lb0"]), float(r["lb"]))
-    cases, backends = [], []
+    for path in a.instances:                       # check all inputs before any solve
+        name = read_snd(path).meta.get("label")
+        if name not in long:
+            raise SystemExit(f"no long run for {name} in {a.long_csv} (method {a.long_method})")
+
+    # 1. preparation, one instance at a time: bundles, directions, L(0) with the training cap
+    cases = []
     for path in a.instances:
         inst = read_snd(path)
         name, N = inst.meta.get("label"), len(inst.scenarios)
-        if name not in long:
-            raise SystemExit(f"no long run for {name} in {a.long_csv} (method {a.long_method})")
         m = max(2, N // a.bundle_size)
         be = GurobiBackend(inst, parallel=a.parallel, bundle_time_limit=a.bundle_time_limit,
                            bundle_gap=1e-4, verbose=False)
@@ -140,27 +169,38 @@ def cmd_train(a):
         # L(0) is re-evaluated with the training cap, so that L(0) and L(lambda(w)) are computed alike
         vals0, _, _, ok0 = be.solve_bundles(np.zeros((len(B), len(inst.service_ids))))
         L0 = float(vals0.sum()) if ok0 else L0_run
+        be.close()
+        del be
+        gc.collect()
         LBstar = max(LBstar, L0)
-        cases.append(dict(inst=inst, bundles=B, D=policy_directions(inst, B, y_lp), L0=L0, LBstar=LBstar,
-                          be=be, name=name))
-        backends.append(be)
-        print(f"case {name}: L0={L0:.2f} (run {L0_run:.2f}) LB*={LBstar:.2f} headroom={LBstar - L0:.2f} m={m}",
-              flush=True)
+        head = LBstar - L0
+        use = head > 1e-6 * max(1.0, abs(L0))
+        print(f"case {name}: L0={L0:.2f} (run {L0_run:.2f}) LB*={LBstar:.2f} headroom={head:.2f} m={m}"
+              f"{'' if use else '  -> skipped (no headroom)'}", flush=True)
+        if use:
+            cases.append(dict(inst=inst, bundles=B, D=policy_directions(inst, B, y_lp), L0=L0, LBstar=LBstar,
+                              name=name))
+    if not cases:
+        raise SystemExit("no training case with headroom")
+
+    # 2. policy search; one bundle-only backend alive at a time
+    pool = _OneBackend(a)
 
     def evaluate(case, lam):
-        vals, _, _, complete = case["be"].solve_bundles(lam)
+        vals, _, _, complete = pool.get(case).solve_bundles(lam)
         return float(vals.sum()) if complete else -np.inf
 
     policy = DualStartPolicy()
     t0 = time.time()
-    info = policy.fit(cases, evaluate, max_evals=a.max_evals, verbose=True, scale="bundle")
+    try:
+        info = policy.fit(cases, evaluate, max_evals=a.max_evals, verbose=True, scale="bundle")
+    finally:
+        pool.close()
     info["seconds"] = round(time.time() - t0, 1)
     info["train_instances"] = [c["name"] for c in cases]
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     save_models(a.out, policy, None, meta=dict(info=info, bundle_size=a.bundle_size))
     print(json.dumps(info, indent=1))
-    for be in backends:
-        be.close()
 
 
 def main():
