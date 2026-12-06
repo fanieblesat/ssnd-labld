@@ -9,7 +9,8 @@ from ssnd_labld.snd_io import read_snd
 
 def _core(tmp_path):
     # 4 nodes, 6 arcs, 3 commodities, Canad format (1-based nodes, 7 numbers per arc line)
-    txt = """4 6 3
+    txt = """ MULTIGEN.DAT:
+      4       6       3
 1 2 2 30 10 0 0
 2 4 2 30 10 0 0
 1 3 3 30 12 0 0
@@ -75,3 +76,12 @@ def test_generated_instance_solves(tmp_path):
     vals = be.solve_bundles(np.zeros((2, len(inst.service_ids))))[0]
     be.close()
     assert vals.sum() <= de.objective + 1e-6
+
+
+def test_reads_commalab_layout(tmp_path):
+    # first lines of r04.5.dow as distributed by CommaLAB (title line, then sizes, then 7-number arc lines)
+    p = tmp_path / "r.dow"
+    p.write_text(" MULTIGEN.DAT:\n      2      2      1\n       1       2     100     613    3003       1       1\n"
+                 "       2       1      54      59    1231       1      16\n       1       2      72\n")
+    core = read_canad(str(p))
+    assert core.arcs[0] == (0, 1, 100.0, 613.0, 3003.0) and core.commodities == [(0, 1, 72.0)]

@@ -21,7 +21,7 @@ repository, and IDSR, can read it unchanged:
 * penalty: pi_k = pen * (length of the cheapest o_k-d_k path under the unit costs c_a), i.e. not serving a
   unit costs pen times routing it on its cheapest path through a fully open network.
 
-Canad file format (CommaLAB): first line "nodes arcs commodities"; one line per arc
+Canad file format (CommaLAB): a title line ("MULTIGEN.DAT:"), then "nodes arcs commodities"; one line per arc
 "from to unit_cost capacity fixed_cost (two further numbers)"; one line per commodity
 "from to demand"; node indices start at 1.
 """
@@ -47,6 +47,9 @@ class CanadCore:
 def read_canad(path: str) -> CanadCore:
     with open(path) as f:
         tok = f.read().split()
+    # the CommaLAB files start with a title line ("MULTIGEN.DAT:"); skip leading non-numeric tokens
+    while tok and not tok[0].lstrip("-").isdigit():
+        tok = tok[1:]
     V, A, K = int(tok[0]), int(tok[1]), int(tok[2])
     # arc lines have 7 numbers, commodity lines 3
     need = 3 + 7 * A + 3 * K
