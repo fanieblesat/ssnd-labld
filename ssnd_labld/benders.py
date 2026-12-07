@@ -188,12 +188,13 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         if time.time() + p1_eval > deadline:
             break
         t_ev = time.time()
-        added = 0
+        added, kelley = 0, True
         if 0.0 < inout_alpha < 1.0:
             ys = inout_alpha * y_in + (1.0 - inout_alpha) * yv
             Qs, Gs = _recourse_and_subgradients(be, ys)
             # value of the cuts from ys at the current master point yv
             added = add_cuts(yv, Qs + Gs @ (yv - ys), Gs, tv, m.addConstr)
+            kelley = added == 0
             if added == 0:
                 y_in = ys                                 # no progress from ys: move the centre
         if added == 0:
@@ -203,7 +204,10 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         if added == 0:
             lp_bound = val
             break
-        stall = stall + 1 if val <= lp_bound + phase1_tol * max(1.0, abs(val)) else 0
+        # the stall test applies to Kelley rounds only: a stabilised round may leave the LP value unchanged
+        # while still moving the cuts towards the in-point, so it must not end phase 1 early
+        if kelley:
+            stall = stall + 1 if val <= lp_bound + phase1_tol * max(1.0, abs(val)) else 0
         lp_bound = max(lp_bound, val)
         history.append(dict(phase=1, round=rounds, lb=lp_bound, ub=best_ub, time=time.time() - t0))
         if verbose:
