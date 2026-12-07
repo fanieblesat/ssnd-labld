@@ -202,3 +202,23 @@ def test_train_one_backend_at_a_time(tmp_path, monkeypatch):
     assert peak[0] == 1 and alive[0] == 0
     meta = pickle.load(open(out, "rb"))["meta"]["info"]
     assert meta["train_cases"] == 1 and meta["train_instances"] == ["small_snd_0"]
+
+
+@pytest.mark.skipif(not _gurobi_ok(), reason="Gurobi not available")
+@pytest.mark.parametrize("retain,inout,ev", [(2, 0.0, False), (0, 0.5, False), (3, 0.5, True)])
+def test_accelerated_benders_matches_de(retain, inout, ev):
+    """Partial decomposition and in-out stabilisation change the path, not the optimum or the bounds."""
+    from ssnd_labld.benders import retained_scenarios, solve_benders
+    from ssnd_labld.grb_backend import GurobiBackend, solve_de_gurobi
+    inst = _small_snd(N=12, seed=2)
+    de = solve_de_gurobi(inst, threads=1, mip_gap=1e-9)
+    R = retained_scenarios(inst, retain, seed=0)
+    assert len(R) == len(set(R)) == retain
+    be = GurobiBackend(inst, parallel=2)
+    r = solve_benders(inst, time_limit=60, threads=2, mip_gap=1e-9, ev_block=ev, backend=be,
+                      retain=retain, inout_alpha=inout)
+    be.close()
+    tol = 1e-5 * abs(de.objective)
+    assert r.proved_optimal
+    assert abs(r.ub - de.objective) <= tol and r.lb <= de.objective + tol
+    assert r.lp_bound <= de.objective + tol

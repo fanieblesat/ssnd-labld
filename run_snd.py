@@ -105,6 +105,10 @@ def main():
     ap.add_argument("--theta", type=float, default=1.0, help="Polyak factor")
     ap.add_argument("--bd-no-ev", action="store_true", help="Benders without the mean-demand block")
     ap.add_argument("--bd-phase1-share", type=float, default=0.25, help="budget share of the LP cut rounds")
+    ap.add_argument("--bd-retain", type=int, default=0,
+                    help="partial decomposition: number of representative scenarios kept in the master")
+    ap.add_argument("--bd-inout", type=float, default=0.0,
+                    help="in-out stabilisation of the LP cut rounds (0 = off, e.g. 0.5)")
     ap.add_argument("--save-lambda", default=None, help="save LD's best multipliers to this .npy file")
     ap.add_argument("--start-lambda", default=None, help="start LD from multipliers in this .npy file")
     ap.add_argument("--no-zero-guard", action="store_true", help="with --start-lambda/--start-policy: skip the zero start")
@@ -192,7 +196,8 @@ def main():
 
         if "bd" in args.methods and (name, m_bd) not in finished:
             r = solve_benders(inst, time_limit=args.time_limit, threads=args.parallel, strong_linking=strong,
-                              ev_block=not args.bd_no_ev, phase1_share=args.bd_phase1_share)
+                              ev_block=not args.bd_no_ev, phase1_share=args.bd_phase1_share,
+                              retain=args.bd_retain, inout_alpha=args.bd_inout, seed=args.seed)
             for h in r.history:
                 append(hist, dict(instance=name, method=m_bd, t=h["round"], L="", LB=round(h["lb"], 4),
                                   UB=round(h["ub"], 4) if np.isfinite(h["ub"]) else "", time=round(h["time"], 2)))

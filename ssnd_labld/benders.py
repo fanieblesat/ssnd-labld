@@ -18,6 +18,18 @@ Optional "expected-value" strengthening (ev_block=True): the recourse block of t
 scenario is added to the master with sum_s p_s theta_s >= cost of that block. Valid because the
 recourse value is convex in the demand (right-hand side), so Q(y, E d) <= E Q(y, d) (Jensen).
 The lower bound is Gurobi's ObjBound of the master, valid also when the time limit stops the search.
+
+Accelerations in the spirit of Rahmaniani, Crainic, Gendreau and Rei (2018, SIAM J. Optim. 28(1)),
+both optional and both exact (they change the path of the algorithm, not its bounds):
+  * partial decomposition (retain=R > 0): the recourse blocks of R real scenarios, chosen as the
+    scenarios closest to the centres of R demand clusters, stay in the master with their own
+    probability; their theta is fixed to 0 and they are never cut. The master then "sees" exact
+    recourse on representative scenarios, which tightens its LP bound and steers branch-and-cut.
+  * in-out stabilisation of phase 1 (inout_alpha in (0,1)): cuts are separated at
+    alpha * y_in + (1 - alpha) * y_out, between a stability centre y_in (initially all arcs open) and
+    the master LP solution y_out (Ben-Ameur and Neto, 2007; Fischetti, Ljubic and Sinnl, 2017). A cut
+    from any point is valid because Q_s is convex in y; when the separated cuts do not cut off
+    (y_out, theta_out), the centre moves to the separation point and plain Kelley cuts at y_out are used.
 """
 from __future__ import annotations
 
@@ -84,10 +96,32 @@ def _recourse_and_subgradients(be: GurobiBackend, yv: np.ndarray):
     return Q, G
 
 
+def retained_scenarios(inst: SSNDInstance, R: int, seed: int = 0) -> List[int]:
+    """Indices of R representative scenarios: the scenario nearest to each centre of a k-means
+    clustering of the standardised demand vectors (distinct scenarios)."""
+    S = len(inst.scenarios)
+    R = int(min(max(R, 0), S))
+    if R == 0:
+        return []
+    D = np.array([[s.demand.get(k.id, 0.0) for k in inst.commodities] for s in inst.scenarios])
+    Z = (D - D.mean(0)) / np.maximum(D.std(0), 1e-12)
+    if R >= S:
+        return list(range(S))
+    from sklearn.cluster import KMeans
+    km = KMeans(n_clusters=R, n_init=4, random_state=seed).fit(Z)
+    chosen: List[int] = []
+    for c in km.cluster_centers_:
+        order = np.argsort(((Z - c) ** 2).sum(axis=1))
+        nxt = next(int(i) for i in order if int(i) not in chosen)
+        chosen.append(nxt)
+    return sorted(chosen)
+
+
 def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int = 8,
                   mip_gap: float = 1e-4, strong_linking: bool = True, ev_block: bool = True,
                   phase1_share: float = 0.25, phase1_max_rounds: int = 200, phase1_tol: float = 1e-5,
                   cut_tol: float = 1e-6, backend: Optional[GurobiBackend] = None,
+                  retain: int = 0, inout_alpha: float = 0.0, seed: int = 0,
                   verbose: bool = False) -> BendersResult:
     if gp is None:
         raise ImportError("gurobipy is required")
@@ -103,12 +137,22 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     m = gp.Model(env=env)
     y = m.addMVar(n, lb=0.0, ub=1.0, obj=T.F)                 # continuous in phase 1
     th = m.addMVar(S, lb=0.0, obj=p)
+    # partial decomposition: exact recourse blocks of R representative scenarios stay in the master
+    R = retained_scenarios(inst, retain, seed) if retain > 0 else []
+    cut_ok = np.ones(S, dtype=bool)
+    kept_cost = []
+    for i in R:
+        q_i, u_i = T.add_scenario(m, inst.scenarios[i], y, float(p[i]))
+        th[int(i)].UB = 0.0
+        cut_ok[i] = False
+        kept_cost.append(float(p[i]) * ((T.cost * q_i).sum() + T.pen @ u_i))
     if ev_block:
         dbar = {k.id: float(np.mean([s.demand.get(k.id, 0.0) for s in inst.scenarios]))
                 for k in inst.commodities}
         sbar = Scenario(id=-1, prob=1.0, demand=dbar, xi={})
         q, u = T.add_scenario(m, sbar, y, 0.0)
-        m.addConstr(p @ th >= (T.cost * q).sum() + T.pen @ u)
+        # Jensen on the whole expected recourse: cut scenarios (theta) plus the retained blocks
+        m.addConstr(p @ th + gp.quicksum(kept_cost) >= (T.cost * q).sum() + T.pen @ u)
     m.update()
 
     ncuts = 0
@@ -121,7 +165,8 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         nonlocal ncuts
         added = 0
         rhs0 = Q - G @ yv
-        for s in np.nonzero(theta_val < Q - cut_tol * np.maximum(1.0, np.abs(Q)))[0]:
+        viol = theta_val < Q - cut_tol * np.maximum(1.0, np.abs(Q))
+        for s in np.nonzero(viol & cut_ok)[0]:
             nz = np.nonzero(np.abs(G[s]) > 1e-12)[0]
             expr = gp.LinExpr([1.0] + [-float(G[s, j]) for j in nz], [thlist[s]] + [ylist[j] for j in nz])
             adder(expr >= float(rhs0[s]))
@@ -132,6 +177,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     # ---------------- phase 1: Kelley on the LP relaxation
     lp_bound, rounds, stall, p1_eval = -np.inf, 0, 0, 0.0
     t1_end = t0 + phase1_share * time_limit
+    y_in = np.ones(n)                                     # stability centre: all arcs open
     while rounds < phase1_max_rounds and time.time() < t1_end:
         m.Params.TimeLimit = max(1.0, t1_end - time.time())
         m.optimize()
@@ -142,9 +188,19 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         if time.time() + p1_eval > deadline:
             break
         t_ev = time.time()
-        Q, G = _recourse_and_subgradients(be, yv)
+        added = 0
+        if 0.0 < inout_alpha < 1.0:
+            ys = inout_alpha * y_in + (1.0 - inout_alpha) * yv
+            Qs, Gs = _recourse_and_subgradients(be, ys)
+            # value of the cuts from ys at the current master point yv
+            added = add_cuts(yv, Qs + Gs @ (yv - ys), Gs, tv, m.addConstr)
+            if added == 0:
+                y_in = ys                                 # no progress from ys: move the centre
+        if added == 0:
+            Q, G = _recourse_and_subgradients(be, yv)
+            added = add_cuts(yv, Q, G, tv, m.addConstr)
         p1_eval = max(p1_eval, time.time() - t_ev)
-        if add_cuts(yv, Q, G, tv, m.addConstr) == 0:
+        if added == 0:
             lp_bound = val
             break
         stall = stall + 1 if val <= lp_bound + phase1_tol * max(1.0, abs(val)) else 0
