@@ -78,6 +78,15 @@ def save_design(path, name, method, y):
     json.dump(data, open(path, "w"), indent=1)
 
 
+def bundle_size_for(inst, bundle_size: int, bundle_flowvars=None) -> int:
+    """Scenarios per bundle: fixed, or chosen so that a bundle problem has about `bundle_flowvars` flow
+    variables (arcs x commodities per scenario), so that bundle problems stay comparable across networks."""
+    if not bundle_flowvars:
+        return max(1, int(bundle_size))
+    per_scenario = len(inst.service_arcs) * len(inst.commodities)
+    return max(1, int(round(bundle_flowvars / per_scenario)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--instances", nargs="+", required=True)
@@ -85,6 +94,10 @@ def main():
     ap.add_argument("--time-limit", type=float, default=1800.0)
     ap.add_argument("--parallel", type=int, default=8, help="threads for the DE / workers for LD")
     ap.add_argument("--bundle-size", type=int, default=10)
+    ap.add_argument("--bundle-flowvars", type=int, default=None,
+                    help="size bundles by network size: scenarios per bundle = max(1, round(this / (arcs x "
+                         "commodities))), i.e. about this many flow variables per bundle problem; overrides "
+                         "--bundle-size")
     ap.add_argument("--partition", choices=["stratified", "random"], default="stratified")
     ap.add_argument("--basis", choices=["costsig", "features"], default="costsig")
     ap.add_argument("--bundle-time-limit", type=float, default=300.0)
@@ -136,7 +149,9 @@ def main():
 
         if "ld" in args.methods and (name, m_ld) not in finished:
             t0 = time.time()
-            m = max(2, N // args.bundle_size)
+            bsize = bundle_size_for(inst, args.bundle_size, args.bundle_flowvars)
+            m = max(2, N // bsize)
+            print(f"  LD: {m} bundles of about {N / m:.1f} scenarios", flush=True)
             be = GurobiBackend(inst, parallel=args.parallel, bundle_time_limit=args.bundle_time_limit,
                                bundle_gap=args.bundle_gap, strong_linking=strong, verbose=True)
             B = (stratified_bundles(inst, m, seed=args.seed, basis=args.basis, evaluator=be.evaluate_design)

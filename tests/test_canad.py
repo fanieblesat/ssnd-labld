@@ -85,3 +85,15 @@ def test_reads_commalab_layout(tmp_path):
                  "       2       1      54      59    1231       1      16\n       1       2      72\n")
     core = read_canad(str(p))
     assert core.arcs[0] == (0, 1, 100.0, 613.0, 3003.0) and core.commodities == [(0, 1, 72.0)]
+
+
+def test_bundle_size_scales_with_network(tmp_path):
+    import importlib.util, sys
+    spec = importlib.util.spec_from_file_location("run_snd", "run_snd.py")
+    rs = importlib.util.module_from_spec(spec); sys.argv = ["x"]; spec.loader.exec_module(rs)
+    core = read_canad(_core(tmp_path))                        # 6 arcs x 3 commodities = 18 flow vars / scenario
+    out = tmp_path / "i.txt"; write_stochastic_snd(core, str(out), N=10, seed=1)
+    inst = read_snd(str(out))
+    assert rs.bundle_size_for(inst, 20) == 20                 # fixed size unchanged
+    assert rs.bundle_size_for(inst, 20, 180) == 10            # 180 / 18
+    assert rs.bundle_size_for(inst, 20, 5) == 1               # never below one scenario
