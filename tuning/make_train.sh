@@ -5,7 +5,7 @@
 #   plus the six tuning instances of Wang et al.'s benchmark (seeds 3 and 4).
 #   sh tuning/make_train.sh ~/ssnd_labld/canad ~/ssnd_labld/snd_extra
 R=$1; X=$2
-INST=$HOME/ssnd_labld/instances_train
+INST=${TRAIN_DIR:-$HOME/ssnd_labld/instances_train}
 mkdir -p "$INST"
 : > tuning/train_instances.txt
 for c in 04 05 07 08; do for v in 1 3 7 9; do
