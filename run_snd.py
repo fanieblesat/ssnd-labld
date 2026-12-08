@@ -209,7 +209,13 @@ def main():
             if r.y is not None:
                 save_design(des, name, m_bd, r.y)
             print(f"  {m_bd.upper()}: LP={r.lp_bound:.2f} LB={r.lb:.2f} UB={r.ub:.2f} gap={100 * r.gap:.3f}% "
-                  f"rounds={r.phase1_rounds} candidates={r.candidates} cuts={r.cuts} ({r.seconds:.0f}s)", flush=True)
+                  f"rounds={r.phase1_rounds} candidates={r.candidates} cuts={r.cuts} ({r.seconds:.0f}s; "
+                  f"phase 1 {r.phase1_seconds:.0f}s, scenario LPs {r.sub_seconds:.0f}s)", flush=True)
+            append(os.path.join(args.out, "bd_stats.csv"),
+                   dict(instance=name, method=m_bd, seconds=round(r.seconds, 1),
+                        phase1_seconds=round(r.phase1_seconds, 1), sub_seconds=round(r.sub_seconds, 1),
+                        master_seconds=round(max(0.0, r.seconds - r.sub_seconds), 1),
+                        phase1_rounds=r.phase1_rounds, candidates=r.candidates, cuts=r.cuts))
     print(f"\nresults in {args.out}/")
 
 

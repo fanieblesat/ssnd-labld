@@ -1,0 +1,5 @@
+# name             switch                    type  values
+phase1_share       "--bd-phase1-share "      o     (0.1, 0.25, 0.5)
+retain             "--bd-retain "            o     (0, 2, 5, 10)
+inout              "--bd-inout "             o     (0.0, 0.3, 0.5, 0.8)
+ev                 "--ev "                   c     (on, off)

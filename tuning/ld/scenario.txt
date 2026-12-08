@@ -1,0 +1,12 @@
+## irace scenario for LD. Run from the repository root:
+##   TUNE_METHOD=ld TUNE_BUDGET=600 TUNE_THREADS=10 TUNE_OUT=$PWD/tuning/runs \
+##     $IRACE --scenario tuning/ld/scenario.txt --parallel 8
+parameterFile = "tuning/ld/parameters.txt"
+trainInstancesFile = "tuning/train_instances.txt"
+targetRunner = "tuning/target_runner.py"
+execDir = "."
+logFile = "tuning/ld/irace.Rdata"
+maxExperiments = 300
+digits = 4
+deterministic = 0
+seed = 20261208

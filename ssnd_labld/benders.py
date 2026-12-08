@@ -61,6 +61,8 @@ class BendersResult:
     cuts: int
     candidates: int                      # integer candidates evaluated in phase 2
     history: List[Dict] = field(default_factory=list)
+    sub_seconds: float = 0.0             # wall-clock time spent in the scenario LPs (both phases)
+    phase1_seconds: float = 0.0          # wall-clock time of phase 1 (master LPs + scenario LPs)
 
     @property
     def gap(self) -> float:
@@ -178,6 +180,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     lp_bound, rounds, stall, p1_eval = -np.inf, 0, 0, 0.0
     t1_end = t0 + phase1_share * time_limit
     y_in = np.ones(n)                                     # stability centre: all arcs open
+    sub_time = [0.0]
     while rounds < phase1_max_rounds and time.time() < t1_end:
         m.Params.TimeLimit = max(1.0, t1_end - time.time())
         m.optimize()
@@ -201,6 +204,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
             Q, G = _recourse_and_subgradients(be, yv)
             added = add_cuts(yv, Q, G, tv, m.addConstr)
         p1_eval = max(p1_eval, time.time() - t_ev)
+        sub_time[0] += time.time() - t_ev
         if added == 0:
             lp_bound = val
             break
@@ -217,6 +221,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     if not np.isfinite(lp_bound):
         lp_bound = 0.0
 
+    t_p1 = time.time() - t0
     # ---------------- phase 2: branch-and-cut with lazy cuts
     y.VType = GRB.BINARY
     m.Params.LazyConstraints = 1
@@ -244,6 +249,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         tv = np.array(model.cbGetSolution(thlist))
         Q, G = _recourse_and_subgradients(be, yv)
         state["eval_s"] = max(state.get("eval_s", 0.0), time.time() - t_eval)
+        sub_time[0] += time.time() - t_eval
         state["cands"] += 1
         full = float(T.F @ yv + p @ Q)
         if full < best_ub:
@@ -272,4 +278,4 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     yd = {a: float(v) for a, v in zip(T.sids, best_y)} if best_y is not None else None
     return BendersResult(lb=lb, ub=best_ub, y=yd, seconds=time.time() - t0, proved_optimal=proved,
                          lp_bound=lp_bound, phase1_rounds=rounds, cuts=ncuts, candidates=state["cands"],
-                         history=history)
+                         history=history, sub_seconds=sub_time[0], phase1_seconds=t_p1)
