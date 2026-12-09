@@ -230,6 +230,13 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     state = dict(cands=0, eval_s=p1_eval)
 
     def cb(model, where):
+        if where == GRB.Callback.MIP and "error" not in state:   # bound samples for time-gap curves
+            t = time.time() - t0
+            if t - state.get("last_sample", -1e9) >= 5.0:
+                state["last_sample"] = t
+                history.append(dict(phase=2, round=state["cands"], lb=max(lp_bound, model.cbGet(GRB.Callback.MIP_OBJBND)),
+                                    ub=best_ub, time=t))
+            return
         if where != GRB.Callback.MIPSOL or "error" in state:
             return
         try:
@@ -255,7 +262,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
         if full < best_ub:
             best_ub, best_y = full, yv.copy()
             history.append(dict(phase=2, round=state["cands"],
-                                lb=model.cbGet(GRB.Callback.MIPSOL_OBJBND), ub=best_ub,
+                                lb=max(lp_bound, model.cbGet(GRB.Callback.MIPSOL_OBJBND)), ub=best_ub,
                                 time=time.time() - t0))
         add_cuts(yv, Q, G, tv, model.cbLazy)
 
@@ -272,6 +279,7 @@ def solve_benders(inst: SSNDInstance, time_limit: float = 1800.0, threads: int =
     proved = m.Status == GRB.OPTIMAL
     # every master incumbent passes the MIPSOL callback (lazy-constraint mode), where it is evaluated on
     # all scenarios, so no final re-evaluation is needed (it cost up to 50 s beyond the budget at N = 5,000)
+    history.append(dict(phase=2, round=state["cands"], lb=lb, ub=best_ub, time=time.time() - t0))
     m.dispose(); env.dispose()
     if own_be:
         be.close()

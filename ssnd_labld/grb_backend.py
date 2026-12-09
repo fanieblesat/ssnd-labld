@@ -351,12 +351,23 @@ def solve_de_gurobi(inst: SSNDInstance, time_limit: Optional[float] = None, thre
     if verbose:
         m.Params.OutputFlag = 1
     build = time.time() - t0
-    m.optimize()
+    hist, last = [], [-1e9]
+
+    def cb(model, where):                            # sample bound and incumbent every 5 s for time-gap curves
+        if where != GRB.Callback.MIP:
+            return
+        t = time.time() - t0
+        if t - last[0] >= 5.0:
+            last[0] = t
+            hist.append(dict(time=t, lb=model.cbGet(GRB.Callback.MIP_OBJBND),
+                             ub=model.cbGet(GRB.Callback.MIP_OBJBST)))
+    m.optimize(cb)
     has = m.SolCount > 0
     yd = {a: (float(v > 0.5) if has else 0.0) for a, v in zip(T.sids, y.X if has else np.zeros(len(T.sids)))}
     res = DEResult(objective=float(m.ObjVal) if has else float("inf"), y=yd,
                    status=str(m.Status), seconds=time.time() - t0,
                    bound=float(m.ObjBound), proved_optimal=(m.Status == GRB.OPTIMAL))
     res.build_seconds = build
+    res.history = hist + [dict(time=time.time() - t0, lb=res.bound, ub=res.objective)]
     m.dispose(); env.dispose()
     return res

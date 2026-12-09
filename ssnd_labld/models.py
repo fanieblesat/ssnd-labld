@@ -341,6 +341,7 @@ class DEResult:
     seconds: float
     bound: Optional[float] = None    # valid lower bound on z* (== objective if proved optimal)
     proved_optimal: bool = True
+    history: list = field(default_factory=list)   # (time, lb, ub) samples of the solve, for time-gap curves
 
 
 def solve_deterministic_equivalent(inst: SSNDInstance, solver=None,

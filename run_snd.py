@@ -146,6 +146,10 @@ def main():
                              gap_pct=round(gap, 4) if gap != "" else "", proved=int(r.proved_optimal),
                              seconds=round(r.seconds, 1), build_seconds=round(r.build_seconds, 1),
                              iterations="", bundles="", unproved_bundles=""))
+            for k, h in enumerate(r.history):
+                append(hist, dict(instance=name, method=m_de, t=k, L="", LB=round(h["lb"], 4),
+                                  UB=round(h["ub"], 4) if np.isfinite(h["ub"]) and h["ub"] < 1e99 else "",
+                                  time=round(h["time"], 2)))
             if np.isfinite(r.objective):
                 save_design(des, name, m_de, r.y)
             print(f"  {m_de.upper()}: UB={r.objective:.2f} LB={r.bound:.2f} proved={r.proved_optimal} "
