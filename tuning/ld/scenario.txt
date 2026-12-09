@@ -7,6 +7,5 @@ targetRunner = "tuning/target_runner.py"
 execDir = "."
 logFile = "tuning/ld/irace.Rdata"
 maxExperiments = 300
-digits = 4
 deterministic = 0
 seed = 20261208
