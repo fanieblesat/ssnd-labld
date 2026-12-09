@@ -7,7 +7,13 @@
 set -e
 FIRST=$1; K=$2; T=$3; MEM=${4:-36g}
 export GRB_LIC=${GRB_LIC:-$HOME/ssnd/gurobi_tum.lic}
-for f in eval/config_ld.txt eval/config_bd.txt; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
+for f in eval/config_ld.txt eval/config_bd.txt; do
+  [ -s "$f" ] || { echo "missing or empty $f: run eval/best_config.py after the tuning has finished"; exit 1; }
+done
+if docker ps --format "{{.Names}}" | grep -q "^fnatencio_ssnd_tune_"; then
+  echo "a tuning container is still running: wait until it has finished"; exit 1
+fi
+[ -s "${SSND_DATA:-$HOME/ssnd/data}/eval/jobs.txt" ] || { echo "no jobs.txt: run eval/make_sets.sh first"; exit 1; }
 k=0
 while [ $k -lt "$K" ]; do
   A=$((FIRST + k * T)); B=$((A + T - 1))
