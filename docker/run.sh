@@ -15,7 +15,7 @@ LIC=${GRB_LIC:-$HOME/gurobi.lic}
 mkdir -p "$DATA" "$RES"
 FIRST=$(echo "$CPUS" | tr ',-' '  ' | awk '{print $1}')
 LAST=$(echo "$CPUS" | tr ',-' '  ' | awk '{print $NF}')
-NAME=fnatencio_ssnd_${TAG}_cpu${FIRST}_${LAST}
+NAME=fnatencio_ssnd_${TAG}_cpu$(echo "$CPUS" | tr "," "_")
 docker run -d --name "$NAME" \
   --cpuset-cpus "$CPUS" --memory "$MEM" \
   --user "$(id -u):$(id -g)" \
