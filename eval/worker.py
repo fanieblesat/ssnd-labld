@@ -9,6 +9,7 @@ Method settings: DE has none; LD and BD read their flags from eval/config_ld.txt
 """
 import argparse
 import csv
+import glob
 import os
 import subprocess
 import sys
@@ -43,7 +44,11 @@ def main():
     print(f"worker {a.k}/{a.K}: {len(mine)} jobs, {a.threads} threads", flush=True)
     for i, (path, meth) in enumerate(mine):
         name = os.path.basename(path)[:-4]
-        if (name, meth) in done_pairs(os.path.join(out, "snd.csv")) | done_pairs(failed_csv):
+        # skip jobs finished or failed in ANY worker folder, so that the number of workers can change
+        finished = set()
+        for w in glob.glob(os.path.join(a.out, "w*")):
+            finished |= done_pairs(os.path.join(w, "snd.csv")) | done_pairs(os.path.join(w, "failed.csv"))
+        if (name, meth) in finished:
             continue
         t0 = time.time()
         cmd = [sys.executable, os.path.join(HERE, "..", "run_snd.py"), "--instances", path, "--methods", meth,
