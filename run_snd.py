@@ -101,6 +101,9 @@ def main():
     ap.add_argument("--partition", choices=["stratified", "random"], default="stratified")
     ap.add_argument("--basis", choices=["costsig", "features"], default="costsig")
     ap.add_argument("--bundle-time-limit", type=float, default=300.0)
+    ap.add_argument("--round-share", type=float, default=0.0,
+                    help="if > 0, cap each bundle problem so that a full round of bundle problems takes at most "
+                         "this share of the time limit: cap = min(bundle-time-limit, share * time-limit * parallel / bundles)")
     ap.add_argument("--bundle-gap", type=float, default=1e-6, help="MIP gap of the bundle MILPs (bound stays valid)")
     ap.add_argument("--theta", type=float, default=1.0, help="Polyak factor")
     ap.add_argument("--bd-no-ev", action="store_true", help="Benders without the mean-demand block")
@@ -159,8 +162,11 @@ def main():
             t0 = time.time()
             bsize = bundle_size_for(inst, args.bundle_size, args.bundle_flowvars)
             m = max(2, N // bsize)
-            print(f"  LD: {m} bundles of about {N / m:.1f} scenarios", flush=True)
-            be = GurobiBackend(inst, parallel=args.parallel, bundle_time_limit=args.bundle_time_limit,
+            cap = args.bundle_time_limit
+            if args.round_share > 0:
+                cap = min(cap, args.round_share * args.time_limit * args.parallel / m)
+            print(f"  LD: {m} bundles of about {N / m:.1f} scenarios, bundle cap {cap:.0f}s", flush=True)
+            be = GurobiBackend(inst, parallel=args.parallel, bundle_time_limit=cap,
                                bundle_gap=args.bundle_gap, strong_linking=strong, verbose=True)
             B = (stratified_bundles(inst, m, seed=args.seed, basis=args.basis, evaluator=be.evaluate_design)
                  if args.partition == "stratified" else random_bundles(inst, m, seed=args.seed))

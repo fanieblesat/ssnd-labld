@@ -33,10 +33,11 @@ def main():
     ap.add_argument("--K", type=int, required=True)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--config-dir", default=HERE, help="folder with config_ld.txt and config_bd.txt")
     a = ap.parse_args()
     out = os.path.join(a.out, f"w{a.k}")
     os.makedirs(os.path.join(out, "logs"), exist_ok=True)
-    cfg = {m: open(os.path.join(HERE, f"config_{m}.txt")).read().split() for m in ("ld", "bd")}
+    cfg = {m: open(os.path.join(a.config_dir, f"config_{m}.txt")).read().split() for m in ("ld", "bd")}
     cfg["de"] = []
     jobs = [l.split() for l in open(a.jobs) if l.strip()]
     mine = jobs[a.k::a.K]
